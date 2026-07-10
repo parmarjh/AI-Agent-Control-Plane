@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import os
 from datetime import datetime, timezone
 
@@ -36,6 +37,34 @@ def get_store(request: Request) -> Store:
     return request.app.state.store
 
 
+def _extract_token_from_header(request: Request) -> str | None:
+    api_key = request.headers.get("X-API-Key")
+    if api_key:
+        return api_key
+    auth = request.headers.get("Authorization")
+    if auth and auth.lower().startswith("bearer "):
+        return auth[7:]
+    return None
+
+
+def require_admin(request: Request) -> None:
+    expected = request.app.state.admin_token
+    if expected is None:
+        raise HTTPException(status_code=401, detail="Admin token not configured")
+    provided = _extract_token_from_header(request)
+    if not provided or not hmac.compare_digest(provided, expected):
+        raise HTTPException(status_code=401, detail="Invalid admin token")
+
+
+def require_agent(request: Request) -> None:
+    expected = request.app.state.agent_token
+    if expected is None:
+        raise HTTPException(status_code=401, detail="Agent token not configured")
+    provided = _extract_token_from_header(request)
+    if not provided or not hmac.compare_digest(provided, expected):
+        raise HTTPException(status_code=401, detail="Invalid agent token")
+
+
 def create_app(store: Store | None = None) -> FastAPI:
     app = FastAPI(
         title="Agent Authorization Gateway",
@@ -44,6 +73,8 @@ def create_app(store: Store | None = None) -> FastAPI:
     )
     app.state.store = store or Store()
     app.state.default_effect = get_default_effect()
+    app.state.admin_token = os.environ.get("ADMIN_TOKEN")
+    app.state.agent_token = os.environ.get("AGENT_TOKEN")
 
     @app.get("/")
     def root() -> dict[str, str]:
@@ -57,51 +88,65 @@ def create_app(store: Store | None = None) -> FastAPI:
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    @app.post("/agents", response_model=Agent, status_code=201)
+    @app.post(
+        "/agents",
+        response_model=Agent,
+        status_code=201,
+        dependencies=[Depends(require_admin)],
+    )
     def create_agent(payload: AgentCreate, store: Store = Depends(get_store)) -> Agent:
         agent = Agent(**payload.model_dump())
         store.add_agent(agent)
         return agent
 
-    @app.get("/agents", response_model=list[Agent])
+    @app.get("/agents", response_model=list[Agent], dependencies=[Depends(require_admin)])
     def list_agents(store: Store = Depends(get_store)) -> list[Agent]:
         return store.list_agents()
 
-    @app.get("/agents/{agent_id}", response_model=Agent)
+    @app.get("/agents/{agent_id}", response_model=Agent, dependencies=[Depends(require_admin)])
     def get_agent(agent_id: str, store: Store = Depends(get_store)) -> Agent:
         agent = store.get_agent(agent_id)
         if agent is None:
             raise HTTPException(status_code=404, detail="Agent not found")
         return agent
 
-    @app.delete("/agents/{agent_id}", status_code=204)
+    @app.delete("/agents/{agent_id}", status_code=204, dependencies=[Depends(require_admin)])
     def delete_agent(agent_id: str, store: Store = Depends(get_store)) -> None:
         if not store.delete_agent(agent_id):
             raise HTTPException(status_code=404, detail="Agent not found")
 
-    @app.post("/policies", response_model=Policy, status_code=201)
+    @app.post(
+        "/policies",
+        response_model=Policy,
+        status_code=201,
+        dependencies=[Depends(require_admin)],
+    )
     def create_policy(payload: PolicyCreate, store: Store = Depends(get_store)) -> Policy:
         policy = Policy(**payload.model_dump())
         store.add_policy(policy)
         return policy
 
-    @app.get("/policies", response_model=list[Policy])
+    @app.get("/policies", response_model=list[Policy], dependencies=[Depends(require_admin)])
     def list_policies(store: Store = Depends(get_store)) -> list[Policy]:
         return store.list_policies()
 
-    @app.get("/policies/{policy_id}", response_model=Policy)
+    @app.get("/policies/{policy_id}", response_model=Policy, dependencies=[Depends(require_admin)])
     def get_policy(policy_id: str, store: Store = Depends(get_store)) -> Policy:
         policy = store.get_policy(policy_id)
         if policy is None:
             raise HTTPException(status_code=404, detail="Policy not found")
         return policy
 
-    @app.delete("/policies/{policy_id}", status_code=204)
+    @app.delete("/policies/{policy_id}", status_code=204, dependencies=[Depends(require_admin)])
     def delete_policy(policy_id: str, store: Store = Depends(get_store)) -> None:
         if not store.delete_policy(policy_id):
             raise HTTPException(status_code=404, detail="Policy not found")
 
-    @app.post("/decisions", response_model=Decision)
+    @app.post(
+        "/decisions",
+        response_model=Decision,
+        dependencies=[Depends(require_agent)],
+    )
     def make_decision(
         request: ActionRequest,
         store: Store = Depends(get_store),
@@ -113,18 +158,26 @@ def create_app(store: Store | None = None) -> FastAPI:
         default_effect: Effect = app.state.default_effect
         return evaluate(request, agent, store, default_effect=default_effect)
 
-    @app.get("/decisions", response_model=list[Decision])
+    @app.get("/decisions", response_model=list[Decision], dependencies=[Depends(require_admin)])
     def list_decisions(store: Store = Depends(get_store)) -> list[Decision]:
         return store.list_decisions()
 
-    @app.get("/decisions/{decision_id}", response_model=Decision)
+    @app.get(
+        "/decisions/{decision_id}",
+        response_model=Decision,
+        dependencies=[Depends(require_admin)],
+    )
     def get_decision(decision_id: str, store: Store = Depends(get_store)) -> Decision:
         decision = store.get_decision(decision_id)
         if decision is None:
             raise HTTPException(status_code=404, detail="Decision not found")
         return decision
 
-    @app.post("/approvals/{approval_id}/approve", response_model=Decision)
+    @app.post(
+        "/approvals/{approval_id}/approve",
+        response_model=Decision,
+        dependencies=[Depends(require_admin)],
+    )
     def approve_action(
         approval_id: str,
         store: Store = Depends(get_store),
@@ -151,7 +204,11 @@ def create_app(store: Store | None = None) -> FastAPI:
         }
         return decision
 
-    @app.post("/approvals/{approval_id}/deny", response_model=Decision)
+    @app.post(
+        "/approvals/{approval_id}/deny",
+        response_model=Decision,
+        dependencies=[Depends(require_admin)],
+    )
     def deny_action(
         approval_id: str,
         store: Store = Depends(get_store),
@@ -178,7 +235,7 @@ def create_app(store: Store | None = None) -> FastAPI:
         }
         return decision
 
-    @app.get("/audit", response_model=list[Decision])
+    @app.get("/audit", response_model=list[Decision], dependencies=[Depends(require_admin)])
     def audit_log(
         agent_id: str | None = None,
         tool: str | None = None,

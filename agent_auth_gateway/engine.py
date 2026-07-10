@@ -26,13 +26,13 @@ def _now() -> datetime:
 def _matches_value(condition_value: str | list[str] | None, actual: str | None) -> bool:
     if condition_value is None:
         return True
-    if actual is None:
-        return False
     if condition_value == "*":
         return True
+    if isinstance(condition_value, list) and "*" in condition_value:
+        return True
+    if actual is None:
+        return False
     if isinstance(condition_value, list):
-        if "*" in condition_value:
-            return True
         return actual in condition_value
     return condition_value == actual
 

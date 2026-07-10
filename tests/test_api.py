@@ -2,17 +2,25 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
 from fastapi.testclient import TestClient
 
 from agent_auth_gateway.main import create_app
 from agent_auth_gateway.store import Store
 
+ADMIN_TOKEN = "admin-test-token"
+AGENT_TOKEN = "agent-test-token"
+
+os.environ["ADMIN_TOKEN"] = ADMIN_TOKEN
+os.environ["AGENT_TOKEN"] = AGENT_TOKEN
+
 
 @pytest.fixture
 def client() -> TestClient:
     app = create_app(store=Store())
-    return TestClient(app)
+    return TestClient(app, headers={"X-API-Key": ADMIN_TOKEN})
 
 
 def test_health(client: TestClient) -> None:
@@ -51,6 +59,7 @@ def test_decision_defaults_to_deny(client: TestClient) -> None:
             "action": "send",
             "resource": "#general",
         },
+        headers={"X-API-Key": AGENT_TOKEN},
     )
     assert response.status_code == 200
     decision = response.json()
@@ -78,6 +87,7 @@ def test_allow_policy(client: TestClient) -> None:
             "action": "send",
             "resource": "#general",
         },
+        headers={"X-API-Key": AGENT_TOKEN},
     )
     assert response.status_code == 200
     assert response.json()["effect"] == "allow"
@@ -106,6 +116,7 @@ def test_deny_policy_wildcards(client: TestClient) -> None:
             "action": "delete",
             "resource": "bucket-1",
         },
+        headers={"X-API-Key": AGENT_TOKEN},
     )
     assert response.status_code == 200
     assert response.json()["effect"] == "deny"
@@ -132,6 +143,7 @@ def test_risk_score_threshold(client: TestClient) -> None:
             "action": "send",
             "risk_score": 80,
         },
+        headers={"X-API-Key": AGENT_TOKEN},
     )
     assert response.status_code == 200
     decision = response.json()
@@ -165,6 +177,7 @@ def test_restrict_policy(client: TestClient) -> None:
             "action": "read",
             "data_scope": "PII",
         },
+        headers={"X-API-Key": AGENT_TOKEN},
     )
     assert response.status_code == 200
     decision = response.json()
@@ -194,6 +207,7 @@ def test_step_up_policy(client: TestClient) -> None:
             "action": "deploy",
             "environment": "prod",
         },
+        headers={"X-API-Key": AGENT_TOKEN},
     )
     assert response.status_code == 200
     decision = response.json()
@@ -203,12 +217,15 @@ def test_step_up_policy(client: TestClient) -> None:
 
 def test_audit_log(client: TestClient) -> None:
     agent = client.post("/agents", json={"name": "A", "identity": "a"}).json()
-    client.post("/policies", json={
-        "name": "log crm reads",
-        "priority": 1,
-        "effect": "log",
-        "condition": {"tool": "crm"},
-    })
+    client.post(
+        "/policies",
+        json={
+            "name": "log crm reads",
+            "priority": 1,
+            "effect": "log",
+            "condition": {"tool": "crm"},
+        },
+    )
     client.post(
         "/decisions",
         json={
@@ -216,6 +233,7 @@ def test_audit_log(client: TestClient) -> None:
             "tool": "crm",
             "action": "read",
         },
+        headers={"X-API-Key": AGENT_TOKEN},
     )
 
     response = client.get("/audit", params={"tool": "crm"})
