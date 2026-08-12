@@ -21,7 +21,9 @@ fi
 # Piped via stdin so the token values never appear in argv, ps output, or shell history.
 printf 'ADMIN_TOKEN=%s\nAGENT_TOKEN=%s\n' "$ADMIN_TOKEN" "$AGENT_TOKEN" |
   fly secrets import --app "$APP" --stage
-fly deploy --app "$APP"
+# --ha=false keeps the app on a single machine: the store is per-process and
+# in-memory, so load-balancing across a machine pair would split state.
+fly deploy --app "$APP" --ha=false
 
 BASE_URL="https://$APP.fly.dev"
 for _ in $(seq 1 30); do
