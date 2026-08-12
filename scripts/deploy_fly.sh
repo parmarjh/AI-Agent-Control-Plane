@@ -18,7 +18,9 @@ if ! fly status --app "$APP" >/dev/null 2>&1; then
   fly launch --no-deploy --copy-config --name "$APP" --yes
 fi
 
-fly secrets set --app "$APP" --stage "ADMIN_TOKEN=$ADMIN_TOKEN" "AGENT_TOKEN=$AGENT_TOKEN"
+# Piped via stdin so the token values never appear in argv, ps output, or shell history.
+printf 'ADMIN_TOKEN=%s\nAGENT_TOKEN=%s\n' "$ADMIN_TOKEN" "$AGENT_TOKEN" |
+  fly secrets import --app "$APP" --stage
 fly deploy --app "$APP"
 
 BASE_URL="https://$APP.fly.dev"
