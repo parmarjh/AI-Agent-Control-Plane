@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  qa:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Lint
+        run: uv run ruff check .
+
+      - name: Typecheck
+        run: uv run mypy agent_auth_gateway tests
+
+      - name: Test
+        run: uv run pytest tests
+
+      - name: Smoke test the running gateway
+        env:
+          ADMIN_TOKEN: ci-admin-token
+          AGENT_TOKEN: ci-agent-token
+        run: |
+          uv run uvicorn agent_auth_gateway.main:app --host 127.0.0.1 --port 8000 &
+          for _ in $(seq 1 30); do
+            curl -sf http://127.0.0.1:8000/health >/dev/null && break
+            sleep 1
+          done
+          ./scripts/agent_flow.sh http://127.0.0.1:8000

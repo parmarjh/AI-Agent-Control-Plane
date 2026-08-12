@@ -81,6 +81,32 @@ ADMIN_TOKEN=your-admin-token AGENT_TOKEN=your-agent-token \
   uv run uvicorn agent_auth_gateway.main:app --host 0.0.0.0 --port 8000
 ```
 
+## Automated end-to-end flow
+
+`scripts/agent_flow.sh` runs the full authorization lifecycle against a running gateway and fails with a non-zero exit code if any decision is wrong:
+
+```bash
+ADMIN_TOKEN=your-admin-token AGENT_TOKEN=your-agent-token \
+  ./scripts/agent_flow.sh http://localhost:8000
+```
+
+It registers an agent, creates an allow policy, checks `crm:read` returns `allow`, creates a high-risk approval policy, checks `payment:send` with risk 80 returns `require_approval`, approves it, and verifies the audit log. CI runs this same script against a freshly started server on every push and pull request.
+
+## Deployment
+
+The gateway is packaged as a container so it can run as a persistent service instead of an ad-hoc local process. Tokens come from the platform's secret store, so they stay stable across restarts.
+
+```bash
+# Local container
+docker build -t agent-auth-gateway .
+docker run -p 8000:8000 -e ADMIN_TOKEN=... -e AGENT_TOKEN=... agent-auth-gateway
+
+# Fly.io (creates the app if needed, sets secrets, deploys, verifies with agent_flow.sh)
+ADMIN_TOKEN=... AGENT_TOKEN=... ./scripts/deploy_fly.sh
+```
+
+After deploying, the public base URL is `https://<fly-app-name>.fly.dev`. Rotate tokens with `fly secrets set ADMIN_TOKEN=... AGENT_TOKEN=...` — never commit them or paste them into chat.
+
 ## Example
 
 ```bash
@@ -138,8 +164,13 @@ agent_auth_gateway/
 ├── main.py      # FastAPI app and API-key auth
 ├── models.py    # Pydantic models
 ├── engine.py    # Policy evaluation engine
-├── store.py     # In-memory data store
-└── tests/       # Test suite
+└── store.py     # In-memory data store
+scripts/
+├── agent_flow.sh   # End-to-end authorization flow check
+└── deploy_fly.sh   # Container deploy to Fly.io
+tests/               # Test suite
+Dockerfile           # Production image
+fly.toml             # Fly.io service config
 ```
 
 ## Notes
