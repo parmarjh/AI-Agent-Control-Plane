@@ -32,9 +32,18 @@ jobs:
           ADMIN_TOKEN: ci-admin-token
           AGENT_TOKEN: ci-agent-token
         run: |
-          uv run uvicorn agent_auth_gateway.main:app --host 127.0.0.1 --port 8000 &
+          # Output is redirected and the server killed afterwards, otherwise the
+          # background process keeps the step's stdout open and the job hangs.
+          uv run uvicorn agent_auth_gateway.main:app --host 127.0.0.1 --port 8000 \
+            >/tmp/gateway.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true; pkill -f "uvicorn agent_auth_gateway" || true' EXIT
           for _ in $(seq 1 30); do
             curl -sf http://127.0.0.1:8000/health >/dev/null && break
             sleep 1
           done
           ./scripts/agent_flow.sh http://127.0.0.1:8000
+
+      - name: Gateway log
+        if: always()
+        run: cat /tmp/gateway.log || true

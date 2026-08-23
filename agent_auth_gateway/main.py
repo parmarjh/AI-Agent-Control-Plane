@@ -6,7 +6,8 @@ import hmac
 import os
 from datetime import datetime, timezone
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request, Security
+from fastapi.security import APIKeyHeader, HTTPBearer
 
 from agent_auth_gateway.engine import evaluate
 from agent_auth_gateway.models import (
@@ -19,6 +20,11 @@ from agent_auth_gateway.models import (
     PolicyCreate,
 )
 from agent_auth_gateway.store import Store
+
+# Declared purely so that /docs renders an "Authorize" button for both accepted
+# header styles; the tokens themselves are read from the raw request headers.
+_api_key_scheme = APIKeyHeader(name="X-API-Key", auto_error=False)
+_bearer_scheme = HTTPBearer(auto_error=False)
 
 
 def _now() -> datetime:
@@ -47,7 +53,11 @@ def _extract_token_from_header(request: Request) -> str | None:
     return None
 
 
-def require_admin(request: Request) -> None:
+def require_admin(
+    request: Request,
+    _api_key: str | None = Security(_api_key_scheme),
+    _bearer: object = Security(_bearer_scheme),
+) -> None:
     expected = request.app.state.admin_token
     if expected is None:
         raise HTTPException(status_code=401, detail="Admin token not configured")
@@ -56,7 +66,11 @@ def require_admin(request: Request) -> None:
         raise HTTPException(status_code=401, detail="Invalid admin token")
 
 
-def require_agent(request: Request) -> None:
+def require_agent(
+    request: Request,
+    _api_key: str | None = Security(_api_key_scheme),
+    _bearer: object = Security(_bearer_scheme),
+) -> None:
     expected = request.app.state.agent_token
     if expected is None:
         raise HTTPException(status_code=401, detail="Agent token not configured")

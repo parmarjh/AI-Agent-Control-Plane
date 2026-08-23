@@ -65,6 +65,8 @@ Tokens can be sent in either header:
 - `X-API-Key: <token>`
 - `Authorization: Bearer <token>`
 
+Both are declared in the OpenAPI schema, so `/docs` shows an **Authorize** button for trying protected endpoints from the browser.
+
 ## Quickstart
 
 Requires Python 3.12 and [uv](https://docs.astral.sh/uv/).
@@ -105,7 +107,9 @@ docker run -p 8000:8000 -e ADMIN_TOKEN=... -e AGENT_TOKEN=... agent-auth-gateway
 ADMIN_TOKEN=... AGENT_TOKEN=... ./scripts/deploy_fly.sh
 ```
 
-After deploying, the public base URL is `https://<fly-app-name>.fly.dev`. Rotate tokens with `fly secrets set ADMIN_TOKEN=... AGENT_TOKEN=...` — never commit them or paste them into chat.
+After deploying, the public base URL is `https://<fly-app-name>.fly.dev`. Rotate tokens by piping them into `fly secrets import` (the deploy script does this, so values never reach argv or shell history) — never commit them or paste them into chat.
+
+The image runs as the unprivileged `gateway` user (uid 10001). The deploy uses `--ha=false` (single machine) because the store is per-process and in-memory — running two machines would split state across them.
 
 ## Example
 

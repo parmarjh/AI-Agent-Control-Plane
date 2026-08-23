@@ -6,6 +6,10 @@
 # Steps: register agent -> allow policy -> crm:read decision (allow)
 #        -> high-risk policy -> payment:send decision (require_approval)
 #        -> admin approves (allow) -> audit log.
+#
+# Safe to run against a shared or deployed gateway: every policy is scoped to
+# the throwaway agent it creates, and the agent and policies are deleted on exit
+# so no leftover rules can affect real traffic.
 set -euo pipefail
 
 BASE_URL="${1:-${BASE_URL:-http://localhost:8000}}"
@@ -32,6 +36,20 @@ decide() {
     -H "X-API-Key: $AGENT_TOKEN" -H 'Content-Type: application/json' -d "$1"
 }
 
+AGENT_ID=""
+POLICY_IDS=()
+
+cleanup() {
+  local id
+  for id in ${POLICY_IDS+"${POLICY_IDS[@]}"}; do
+    admin DELETE "/policies/$id" >/dev/null 2>&1 || true
+  done
+  if [ -n "$AGENT_ID" ]; then
+    admin DELETE "/agents/$AGENT_ID" >/dev/null 2>&1 || true
+  fi
+}
+trap cleanup EXIT
+
 expect() {
   local label="$1" expected="$2" actual="$3"
   if [ "$expected" != "$actual" ]; then
@@ -49,24 +67,34 @@ AGENT_ID=$(admin POST /agents \
   | jsonfield "['id']")
 echo "ok: registered agent $AGENT_ID"
 
-admin POST /policies "{
+POLICY_IDS+=("$(admin POST /policies "{
   \"name\": \"allow sales CRM reads $SUFFIX\",
   \"priority\": 10,
   \"effect\": \"allow\",
-  \"condition\": {\"tool\": \"crm\", \"action\": \"read\", \"agent_roles\": [\"sales\"]}
-}" >/dev/null
+  \"condition\": {
+    \"agent_id\": \"$AGENT_ID\",
+    \"tool\": \"crm\",
+    \"action\": \"read\",
+    \"agent_roles\": [\"sales\"]
+  }
+}" | jsonfield "['id']")")
 echo "ok: created allow policy"
 
 EFFECT=$(decide "{\"agent_id\":\"$AGENT_ID\",\"tool\":\"crm\",\"action\":\"read\"}" | jsonfield "['effect']")
 expect "crm:read decision" allow "$EFFECT"
 
-admin POST /policies "{
+POLICY_IDS+=("$(admin POST /policies "{
   \"name\": \"high risk payment requires approval $SUFFIX\",
   \"priority\": 5,
   \"effect\": \"require_approval\",
-  \"condition\": {\"tool\": \"payment\", \"action\": \"send\", \"risk_score_min\": 70},
+  \"condition\": {
+    \"agent_id\": \"$AGENT_ID\",
+    \"tool\": \"payment\",
+    \"action\": \"send\",
+    \"risk_score_min\": 70
+  },
   \"overrides\": {\"approver_roles\": [\"finance-admin\"]}
-}" >/dev/null
+}" | jsonfield "['id']")")
 echo "ok: created approval policy"
 
 PENDING=$(decide "{\"agent_id\":\"$AGENT_ID\",\"tool\":\"payment\",\"action\":\"send\",\"risk_score\":80}")
